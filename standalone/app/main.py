@@ -218,14 +218,21 @@ def main() -> int:
             return False
         return str(speech_cfg.speech.get("verbosity", "detailed")) != "simple"
 
+    def _is_error_announcement(text: str) -> bool:
+        stripped = str(text or "").lstrip()
+        return stripped.startswith(("模型调用失败", "出错了", "还没有可以重读"))
+
     def announce(text: str) -> None:
         """播报一句状态。
 
         以前检测到读屏就 ``speaker.set_enabled(False)``，把播报交给状态行，
         结果读屏不念状态行的时候就整段静音——用户反馈“读屏开着时更容易没声音”
         就是这个。现在**永远用自己的 SAPI 念**，读屏只负责窗口里的内容。
+        简略播报和关闭过程播报时，错误原因仍要说出来。
         """
-        if not text or not process_allowed():
+        if not text:
+            return
+        if not process_allowed() and not _is_error_announcement(text):
             return
         speaker.say(str(text))
 
@@ -465,6 +472,13 @@ def main() -> int:
         watcher.stop()
         rawkeys.stop()
         hotkey_manager.stop()
+        # 托盘、退出按钮和 Ctrl+Alt+Q 都只结束主循环。会话保存和语音侧车
+        # 停在 plugin.terminate() 里，不调用的话重启会丢上下文，侧车也会留下。
+        try:
+            if getattr(plugin, "_initialized", False):
+                plugin.terminate()
+        except Exception:  # noqa: BLE001
+            logging.getLogger("AleAI").exception("退出时清理插件失败")
         speaker.stop()
 
     try:

@@ -91,6 +91,23 @@ class Role:
         return hash(self.name)
 
 
+class Rect:
+    """NVDA 的 location 形状：tree.bounds 和截图都按 left/top/right/bottom 取值。"""
+
+    __slots__ = ("left", "top", "right", "bottom", "width", "height")
+
+    def __init__(self, left: int, top: int, width: int, height: int) -> None:
+        self.left = int(left)
+        self.top = int(top)
+        self.width = int(width)
+        self.height = int(height)
+        self.right = self.left + self.width
+        self.bottom = self.top + self.height
+
+    def __bool__(self) -> bool:
+        return self.width > 0 and self.height > 0
+
+
 class TextInfo:
     """极简 TextInfo：独立版没有 NVDA 的文本模型，只能到节点级。"""
 
@@ -152,7 +169,7 @@ class A11yNode:
             return ""
 
     @property
-    def location(self) -> tuple[int, int, int, int] | None:
+    def location(self) -> Rect | None:
         try:
             rect = _call(lambda: self.control.BoundingRectangle)
             width = int(rect.right) - int(rect.left)
@@ -161,7 +178,7 @@ class A11yNode:
             return None
         if width <= 0 or height <= 0:
             return None
-        return (int(rect.left), int(rect.top), width, height)
+        return Rect(int(rect.left), int(rect.top), width, height)
 
     @property
     def states(self) -> set[str]:

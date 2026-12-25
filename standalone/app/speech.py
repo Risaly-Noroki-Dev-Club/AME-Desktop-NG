@@ -192,11 +192,21 @@ class Speaker:
             return 0
 
     def wait_until_done(self, timeout_ms: int = 2500) -> None:
-        """等当前这句话念完（录音前用：别把“请说话”录进麦克风）。"""
+        """等当前这句话念完（录音前用：别把“请说话”录进麦克风）。
+
+        提示语是经 ``callLater`` 再丢给朗读线程的。SAPI 空闲时
+        ``WaitUntilDone`` 会立刻返回，所以要先等到这句真正开始。
+        """
         if not self._ensure():
             return
+        deadline = time.monotonic() + max(0.2, int(timeout_ms) / 1000.0)
+        while not self.speaking and time.monotonic() < deadline:
+            time.sleep(0.02)
+        remaining_ms = int(max(0.0, deadline - time.monotonic()) * 1000)
+        if remaining_ms <= 0 or self._voice is None:
+            return
         try:
-            self._voice.WaitUntilDone(int(timeout_ms))
+            self._voice.WaitUntilDone(remaining_ms)
         except Exception:  # noqa: BLE001
             pass
 
