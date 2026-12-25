@@ -374,6 +374,94 @@ def test_read_pdf_toc_calls_pdftoc_and_falls_back_to_bookmarks(monkeypatch):
     assert res2["fallback_bookmarks"][0]["title"] == "序言"
 
 
+def test_windows_action_ignores_model_confirmed_flag(monkeypatch):
+    pressed: list[str] = []
+    fake_actions = types.ModuleType("actions")
+    fake_actions.press_keys = lambda keys: pressed.append(keys)
+    monkeypatch.setitem(sys.modules, "actions", fake_actions)
+
+    runner_no_ui = _dummy_runner()
+    denied = runner_no_ui.tool_windows_action({"action": "lock", "confirmed": True})
+    assert denied["ok"] is False and denied["need_confirm"] is True
+    assert pressed == []
+
+    runner_deny = _dummy_runner()
+    runner_deny.plugin.confirm_risky_action = lambda _label: False
+    cancelled = runner_deny.tool_windows_action({"action": "signout", "confirmed": True})
+    assert cancelled["ok"] is False and cancelled.get("cancelled") is True
+    assert pressed == []
+
+    runner_allow = _dummy_runner()
+    runner_allow.plugin.confirm_risky_action = lambda _label: True
+    allowed = runner_allow.tool_windows_action({"action": "lock", "confirmed": False})
+    assert allowed["ok"] is True
+    assert pressed == ["win+l"]
+
+
+def test_plugin_quit_does_not_exit_nvda_and_voice_hint_ignores_speak_answers():
+    init_src = (ADDON_DIR / "__init__.py").read_text(encoding="utf-8")
+    chat_src = (ADDON_DIR / "chat_window.py").read_text(encoding="utf-8")
+    quit_fn = re.search(r"def _quit_application\b.*?\n    def ", init_src, re.S)
+    assert quit_fn is not None
+    assert "wx.GetApp().ExitMainLoop()" not in quit_fn.group(0)
+    assert "quit_callback" in init_src
+    assert "if callable(self.on_quit):" in chat_src
+    hint_fn = re.search(r"def _voice_hint\b.*?\n    def ", init_src, re.S)
+    assert hint_fn is not None
+    assert "self._speak_now(text)" in hint_fn.group(0)
+    assert "speak_answers" not in hint_fn.group(0)
+
+
+def test_standalone_uia_and_escape_hook_sources():
+    a11y_src = (ROOT / "standalone" / "app" / "a11y.py").read_text(encoding="utf-8")
+    main_src = (ROOT / "standalone" / "app" / "main.py").read_text(encoding="utf-8")
+    focused_fn = re.search(r"def focused\b.*?\ndef ", a11y_src, re.S)
+    assert focused_fn is not None
+    assert "GetForegroundControl" not in focused_fn.group(0)
+    assert "_call(lambda: auto.ControlFromHandle" in a11y_src
+    assert "_call(lambda: auto.ControlFromPoint" in a11y_src
+    assert "if _ABANDONED > 5" not in a11y_src
+    assert "rawkeys.start" in main_src
+    assert "raw_key_callbacks" in main_src
+
+
+def test_viewer_requires_post_and_allows_standalone_pdf_runtime():
+    src = (ROOT / "viewer" / "src" / "AleAIDoc.cs").read_text(encoding="utf-8")
+    assert "RequiresPost(path)" in src
+    assert 'case "/api/close":' in src
+    assert 'case "/api/reload":' in src
+    assert 'Path.Combine(_exeDir, "..", "runtime")' in src
+    assert 'Path.Combine(_exeDir, "..", "stt")' in src
+
+
+@pytest.mark.skipif(not EXE.is_file(), reason="还没有编译 viewer/dist/AleAIDoc.exe")
+def test_viewer_get_close_and_reload_do_not_mutate(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True)
+    note = tmp_path / "doc.md"
+    note.write_text("# 只读探测\n", encoding="utf-8")
+    proc, port = _start_api_only(["--path", str(note)], data_dir, monkeypatch)
+    try:
+        def raw_req(method: str, path: str) -> int:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.putrequest(method, path, skip_host=True)
+            conn.putheader("Host", f"127.0.0.1:{port}")
+            conn.putheader("Content-Length", "0")
+            conn.endheaders()
+            response = conn.getresponse()
+            response.read()
+            conn.close()
+            return response.status
+
+        assert raw_req("GET", "/api/close") == 405
+        assert raw_req("GET", "/api/reload") == 405
+        state = json.loads(dv.request(port, "/api/ping").decode("utf-8"))
+        assert state["ok"] is True
+    finally:
+        proc.kill()
+        proc.wait(timeout=10)
+
+
 def test_settings_dialog_uses_request_close_instead_of_endmodal():
     src = (ADDON_DIR / "settings_dialog.py").read_text(encoding="utf-8")
     init_src = (ADDON_DIR / "__init__.py").read_text(encoding="utf-8")

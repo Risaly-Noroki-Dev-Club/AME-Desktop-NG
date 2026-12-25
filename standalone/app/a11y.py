@@ -134,12 +134,15 @@ class A11yNode:
     @property
     def value(self) -> str:
         try:
-            pattern = _call(self.control.GetValuePattern)
-            if pattern:
+            def _read() -> str:
+                pattern = self.control.GetValuePattern()
+                if not pattern:
+                    return ""
                 return str(pattern.Value or "")
+
+            return _call(_read)
         except Exception:  # noqa: BLE001
-            pass
-        return ""
+            return ""
 
     @property
     def description(self) -> str:
@@ -184,22 +187,31 @@ class A11yNode:
             except Exception:  # noqa: BLE001
                 pass
             try:
-                toggle = self.control.GetTogglePattern()
-                if toggle:
-                    state = int(toggle.ToggleState)
-                    if state == 1:
-                        out.add("CHECKED")
-                    elif state == 2:
-                        out.add("MIXED")
+                def _toggle() -> int | None:
+                    toggle = self.control.GetTogglePattern()
+                    if not toggle:
+                        return None
+                    return int(toggle.ToggleState)
+
+                state = _call(_toggle)
+                if state == 1:
+                    out.add("CHECKED")
+                elif state == 2:
+                    out.add("MIXED")
             except Exception:  # noqa: BLE001
                 pass
             try:
-                expand = self.control.GetExpandCollapsePattern()
-                if expand:
-                    if int(expand.ExpandCollapseState) == 1:
-                        out.add("EXPANDED")
-                    elif int(expand.ExpandCollapseState) == 0:
-                        out.add("COLLAPSED")
+                def _expand() -> int | None:
+                    expand = self.control.GetExpandCollapsePattern()
+                    if not expand:
+                        return None
+                    return int(expand.ExpandCollapseState)
+
+                expand_state = _call(_expand)
+                if expand_state == 1:
+                    out.add("EXPANDED")
+                elif expand_state == 0:
+                    out.add("COLLAPSED")
             except Exception:  # noqa: BLE001
                 pass
         except Exception:  # noqa: BLE001
@@ -252,7 +264,7 @@ class A11yNode:
             lambda: self.control.Click(),
         ):
             try:
-                attempt()
+                _call(attempt)
                 return
             except Exception:  # noqa: BLE001
                 continue
@@ -311,6 +323,7 @@ def start_worker() -> None:
 
 def _call(func, timeout: float = 8.0):
     """把 UIA 调用丢给专用线程执行，并记录慢调用/超时（不再静默返回 None）。"""
+    global _ABANDONED
     import logging
     import threading
     import time as _time
@@ -339,6 +352,7 @@ def _call(func, timeout: float = 8.0):
             cost,
             box.get("started", box["queued"]) - box["queued"],
         )
+    _ABANDONED = 0
     if "error" in box:
         raise box["error"]
     return box.get("value")
@@ -349,15 +363,13 @@ def _abandon_worker() -> None:
 
     ``GetFocusedControl`` 在 Chromium/Electron 里被目标进程拖住时会一直不返回；
     如果继续用这条线程，后面所有读控件树、截图全都排在它后面一起超时。
-    卡住的那条是 daemon 线程，抛掉即可（最多抛 5 次，避免线程泄漏失控）。
+    卡住的那条是 daemon 线程，抛掉即可。即使已经重建过多次，也必须丢掉卡住的队列，
+    否则后面的读焦点、读控件树会一直排在那条卡死的调用后面。
     """
     global _QUEUE, _WORKER_THREAD, _ABANDONED
     import logging
 
     _ABANDONED += 1
-    if _ABANDONED > 5:
-        logging.getLogger("AleAI").error("UIA 线程已经卡死 %d 次，停止重建", _ABANDONED)
-        return
     logging.getLogger("AleAI").warning("丢弃卡住的 UIA 线程，新建一条（第 %d 次）", _ABANDONED)
     _QUEUE = None
     _WORKER_THREAD = None
@@ -366,19 +378,15 @@ def _abandon_worker() -> None:
 # -- 入口函数 -----------------------------------------------------------
 
 def focused() -> A11yNode | None:
-    """当前焦点。Chromium/Electron 偶尔会把 GetFocusedControl 拖到超时，
-    这时退一步用前台窗口（至少不会让整个读屏流程卡死）。"""
+    """当前焦点。读不到时返回 None，让上层明确报错，而不是把前台窗口当成焦点。"""
     import logging
 
     log = logging.getLogger("AleAI")
     try:
         control = _call(auto.GetFocusedControl, timeout=3.0)
     except Exception as exc:  # noqa: BLE001
-        log.warning("读焦点失败（%s），退回到前台窗口", exc)
-        try:
-            control = _call(auto.GetForegroundControl, timeout=3.0)
-        except Exception:  # noqa: BLE001
-            return None
+        log.warning("读焦点失败（%s）", exc)
+        return None
     return A11yNode(control) if control else None
 
 
@@ -405,7 +413,7 @@ def navigator() -> A11yNode | None:
 
 def from_handle(hwnd: int) -> A11yNode | None:
     try:
-        control = auto.ControlFromHandle(int(hwnd))
+        control = _call(lambda: auto.ControlFromHandle(int(hwnd)))
     except Exception:  # noqa: BLE001
         return None
     return A11yNode(control) if control else None
@@ -413,7 +421,7 @@ def from_handle(hwnd: int) -> A11yNode | None:
 
 def from_point(x: int, y: int) -> A11yNode | None:
     try:
-        control = auto.ControlFromPoint(int(x), int(y))
+        control = _call(lambda: auto.ControlFromPoint(int(x), int(y)))
     except Exception:  # noqa: BLE001
         return None
     return A11yNode(control) if control else None

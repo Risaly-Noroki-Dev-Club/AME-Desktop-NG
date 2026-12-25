@@ -276,18 +276,29 @@ def _tidy(text: str) -> str:
     text = re.sub(rf"(?<=[{_CJK}]) +(?=[{_CJK}])", "", text)
     text = re.sub(rf"(?<=[{_CJK}]) +(?=[{_CJK_PUNCT}])", "", text)
     text = re.sub(rf"(?<=[{_CJK_OPEN}]) +(?=[{_CJK}])", "", text)
-    # 被字距拆开的单个字母/数字：O D → OD，m m H g → mm Hg；
-    # 但小写后接大写通常是两个词（"Hg OS"），不要粘在一起。
-    def _glue(match: re.Match) -> str:
-        left, right = match.group(1), match.group(2)
-        if left.islower() and right.isupper():
+    # 只把被字距拆开的单个字母接回去：O D → OD，m m H g → mm Hg。
+    # 数字和普通单词中间的空格要留着，否则 “1 2” 会变成 “12”，“I a” 会变成 “Ia”。
+    # 小写后接大写通常是两个词（"Hg OS"），不要粘在一起。
+    def _glue_run(match: re.Match) -> str:
+        letters = match.group(0).split()
+        if len(letters) == 2 and any(letter in {"I", "a", "A"} for letter in letters):
             return match.group(0)
-        return left + right
+        parts: list[str] = []
+        buf = letters[0]
+        for prev, cur in zip(letters, letters[1:]):
+            if prev.islower() and cur.isupper():
+                parts.append(buf)
+                buf = cur
+            else:
+                buf += cur
+        parts.append(buf)
+        return " ".join(parts)
 
-    previous = None
-    while previous != text:
-        previous = text
-        text = re.sub(r"\b([A-Za-z0-9]) +([A-Za-z0-9])\b", _glue, text)
+    text = re.sub(
+        r"(?<![A-Za-z0-9])(?:[A-Za-z](?: +[A-Za-z])+)(?![A-Za-z0-9])",
+        _glue_run,
+        text,
+    )
     # 医学报告里的血压单位常被拆成 “m m H g”，按惯例写回 mmHg
     text = text.replace("mm Hg", "mmHg")
     return text

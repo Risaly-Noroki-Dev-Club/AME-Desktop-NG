@@ -198,7 +198,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "windows_action",
-            "description": "用 Windows 快捷键执行系统动作：通知中心、快速设置、设置、任务视图、剪贴板、表情、投影、任务栏、锁屏。锁屏等敏感动作需要 confirmed=true。",
+            "description": "用 Windows 快捷键执行系统动作：通知中心、快速设置、设置、任务视图、剪贴板、表情、投影、任务栏、锁屏。锁屏和注销会先弹出用户确认，不采用模型传入的 confirmed。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1349,14 +1349,27 @@ class ToolRunner:
         if action not in self.WINDOWS_ACTIONS:
             raise RuntimeError("不支持的 Windows 动作：" + action)
         keys, dangerous = self.WINDOWS_ACTIONS[action]
-        if dangerous and not bool(args.get("confirmed", False)):
-            return {
-                "ok": False,
-                "need_confirm": True,
-                "action": action,
-                "keys": keys,
-                "message": "这个动作会影响当前会话，需要用户明确确认后带 confirmed=true 再调用",
-            }
+        if dangerous:
+            # 绝不信任模型自行传入的 confirmed=true：锁屏和注销必须由用户当场确认。
+            labels = {"lock": "锁定这台电脑", "signout": "注销当前用户"}
+            confirmer = getattr(self.plugin, "confirm_risky_action", None)
+            if not callable(confirmer):
+                return {
+                    "ok": False,
+                    "need_confirm": True,
+                    "action": action,
+                    "keys": keys,
+                    "message": "这个动作会影响当前会话，但当前环境无法弹出用户确认窗口，已拒绝执行。",
+                }
+            if not bool(confirmer(labels.get(action, action))):
+                return {
+                    "ok": False,
+                    "cancelled": True,
+                    "need_confirm": True,
+                    "action": action,
+                    "keys": keys,
+                    "message": "用户未确认或拒绝了这个动作，已取消执行。",
+                }
         actions.press_keys(keys)
         return {"ok": True, "action": action, "keys": keys}
 

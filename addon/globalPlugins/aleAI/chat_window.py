@@ -87,9 +87,12 @@ class ChatWindow(wx.Frame):
         self.stop_button.SetName("停止")
         self.hide_button = wx.Button(panel, label="收起(&H)")
         self.hide_button.SetName("收起")
-        self.quit_button = wx.Button(panel, label="退出程序(&Q)")
-        self.quit_button.SetName("退出程序")
-        self.quit_button.SetToolTip("关闭 Ale AI，包括后台语音识别")
+        # 独立版才有“退出程序”：插件跑在 NVDA 里，退出会把读屏一起关掉。
+        self.quit_button = None
+        if callable(self.on_quit):
+            self.quit_button = wx.Button(panel, label="退出程序(&Q)")
+            self.quit_button.SetName("退出程序")
+            self.quit_button.SetToolTip("关闭 Ale AI，包括后台语音识别")
 
         self.status = wx.StaticText(panel, label="就绪")
         self.status.SetName("状态")
@@ -98,7 +101,8 @@ class ChatWindow(wx.Frame):
         buttons.Add(self.send_button, 0, wx.RIGHT, 6)
         buttons.Add(self.stop_button, 0, wx.RIGHT, 6)
         buttons.Add(self.hide_button, 0, wx.RIGHT, 6)
-        buttons.Add(self.quit_button, 0)
+        if self.quit_button is not None:
+            buttons.Add(self.quit_button, 0)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.list_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
@@ -120,7 +124,8 @@ class ChatWindow(wx.Frame):
         self.send_button.Bind(wx.EVT_BUTTON, self._submit)
         self.stop_button.Bind(wx.EVT_BUTTON, lambda _e: self.on_stop())
         self.hide_button.Bind(wx.EVT_BUTTON, lambda _e: self.on_hide())
-        self.quit_button.Bind(wx.EVT_BUTTON, self._quit)
+        if self.quit_button is not None:
+            self.quit_button.Bind(wx.EVT_BUTTON, self._quit)
         self.message_list.Bind(wx.EVT_LISTBOX, self._on_select)
         self.Bind(wx.EVT_CLOSE, self._on_close)
         # 只绑在顶层窗口：wxMSW 的 EVT_CHAR_HOOK 会从焦点控件往上冒泡到 frame，

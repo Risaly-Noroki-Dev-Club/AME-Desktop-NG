@@ -1644,7 +1644,11 @@ namespace AleAIDoc
                     return false;
                 string sttInstalled = Path.Combine(_dataDir, "stt");
                 string sttRepo = Path.GetFullPath(Path.Combine(_exeDir, "..", "..", "stt"));
-                return IsInsideDirectory(full, sttInstalled) || IsInsideDirectory(full, sttRepo);
+                // 独立版：AleAIDoc.exe 在 <install>\viewer，侧车在 <install>\stt。
+                string sttBeside = Path.GetFullPath(Path.Combine(_exeDir, "..", "stt"));
+                return IsInsideDirectory(full, sttInstalled) ||
+                       IsInsideDirectory(full, sttRepo) ||
+                       IsInsideDirectory(full, sttBeside);
             }
             catch
             {
@@ -1669,9 +1673,14 @@ namespace AleAIDoc
                 string sttInstalled = Path.Combine(_dataDir, "stt");
                 string sttRepo = Path.GetFullPath(Path.Combine(_exeDir, "..", "..", "stt"));
                 string venvRepo = Path.GetFullPath(Path.Combine(_exeDir, "..", "..", ".venv"));
+                // 独立版运行时：<install>\runtime\python.exe，阅读器在 <install>\viewer。
+                string sttBeside = Path.GetFullPath(Path.Combine(_exeDir, "..", "stt"));
+                string runtimeBeside = Path.GetFullPath(Path.Combine(_exeDir, "..", "runtime"));
                 return IsInsideDirectory(full, sttInstalled) ||
                        IsInsideDirectory(full, sttRepo) ||
-                       IsInsideDirectory(full, venvRepo);
+                       IsInsideDirectory(full, venvRepo) ||
+                       IsInsideDirectory(full, sttBeside) ||
+                       IsInsideDirectory(full, runtimeBeside);
             }
             catch
             {
@@ -1782,12 +1791,37 @@ namespace AleAIDoc
             return null;
         }
 
+        private static bool RequiresPost(string path)
+        {
+            switch (path)
+            {
+                case "/api/reload":
+                case "/api/close":
+                case "/api/open":
+                case "/api/pdfopen":
+                case "/api/pdfgo":
+                case "/api/pdfzoom":
+                case "/api/pdfpane":
+                case "/api/pdfcolor":
+                case "/api/pdfapply":
+                case "/api/pdfrevert":
+                case "/api/zoom":
+                case "/api/view":
+                case "/api/link":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         private static Response HandleRequest(Request req)
         {
             Response blocked = CheckLocalSecurity(req);
             if (blocked != null) return blocked;
 
             string path = req.Path;
+            if (RequiresPost(path) && req.Method != "POST")
+                return Error(405, "该接口只接受 POST");
 
             if (path == "/api/ping")
             {

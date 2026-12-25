@@ -353,6 +353,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def speak(self, text: str) -> None:
         if not text or not self.settings.speech.get("speak_answers", True):
             return
+        self._speak_now(text)
+
+    def _speak_now(self, text: str) -> None:
+        """立刻朗读。录音提示走这里，不受“朗读 AI 回答”开关影响。"""
+        if not text:
+            return
         limit = int(self.settings.speech.get("max_speak_chars", 1200))
         text = text[:limit]
         # 先清空队列，再用 NOW 独占朗读，避免焦点播报、工具提示插队。
@@ -644,6 +650,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def confirm_risky_command(self, command: str) -> bool:
         """高风险 PowerShell 命令必须由用户在主线程弹窗显式确认，不信任模型自传 confirmed。"""
+        return self.confirm_risky_action(
+            "执行可能修改系统的 PowerShell 命令：\n\n" + command[:600]
+        )
+
+    def confirm_risky_action(self, description: str) -> bool:
+        """锁屏、注销等高风险动作必须由用户在主线程弹窗显式确认。"""
         if self.cancel.is_set():
             return False
 
@@ -655,8 +667,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             try:
                 dlg = wx.MessageDialog(
                     None,
-                    "AI 请求执行可能修改系统的 PowerShell 命令，是否允许？\n\n"
-                    + command[:600],
+                    "AI 请求" + description + "\n\n是否允许？",
                     "Ale AI 安全确认",
                     style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING | wx.STAY_ON_TOP,
                 )
@@ -670,7 +681,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         try:
             return bool(self.call_main(_ask, timeout=60.0))
         except Exception as exc:  # noqa: BLE001
-            log.warning("Ale AI: 高风险命令确认弹窗失败：%s", exc)
+            log.warning("Ale AI: 高风险操作确认弹窗失败：%s", exc)
             return False
 
     # ------------------------------------------------------------------
@@ -718,7 +729,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                 on_hide=self.hide_window,
                 history=self.history,
                 on_history=self._save_history,
-                on_quit=self._quit_application,
+                on_quit=(
+                    self._quit_application
+                    if callable(getattr(self, "quit_callback", None))
+                    else None
+                ),
             )
         if show:
             if not self.window.IsShown():
@@ -795,7 +810,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         """
         log.info("Ale AI: 录音提示 %s", text)
         self.earcon("start")
-        self.speak(text)
+        self._speak_now(text)
 
     def _on_escape_dialog(self) -> None:
         """Esc：正在干活就停，闲着就直接收起窗口（不再要求按两下）。"""
@@ -808,7 +823,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.hide_window()
 
     def _quit_application(self) -> None:
-        """窗口里的“退出程序”按钮：停掉语音侧车和线程，然后退出主循环。"""
+        """独立版的“退出程序”：停掉当前任务，再交给应用自己的退出回调。
+
+        插件模式没有 quit_callback。这时只收起对话窗，绝不结束 NVDA 的主循环。
+        """
         callback = getattr(self, "quit_callback", None)
         try:
             self.stop()
@@ -817,16 +835,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if callable(callback):
             callback()
             return
-        try:
-            self._stop_stt_server()
-        except Exception:  # noqa: BLE001
-            pass
         if self.window is not None:
             self.window.Hide()
-        try:
-            wx.GetApp().ExitMainLoop()
-        except Exception:  # noqa: BLE001
-            pass
 
     def _esc_decider(self, vkCode: Any = None, pressed: bool = True, injected: bool = False, **_kw: Any) -> bool:
         if injected or not pressed or vkCode != VK_ESCAPE:

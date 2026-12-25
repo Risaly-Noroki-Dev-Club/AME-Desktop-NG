@@ -200,6 +200,7 @@ def main() -> int:
     import detect
     import hotkeys
     import notify
+    import rawkeys
     import shim
     import startup as startup_mod
     import speech
@@ -367,6 +368,8 @@ def main() -> int:
         raise
 
     plugin = plugin_module.GlobalPlugin()
+    # 插件已经把 Esc 判断挂到 raw_key_callbacks 上，这里才开始真正收键。
+    rawkeys.start(lambda: list(shim.HOOKS.raw_key_callbacks))
 
     def apply_speech_settings() -> None:
         """把设置里的语速/音色推给 SAPI。启动时一次，每次保存设置再一次。"""
@@ -430,7 +433,11 @@ def main() -> int:
     watcher.on_change = on_change
     watcher.start()
 
+    tray = TrayIcon(app, plugin, hotkey_manager)
+    plugin.quit_callback = lambda: wx.CallAfter(tray.on_exit, None)
+
     # Ctrl+Alt+Q：完全退出（含语音侧车）。窗口里的“退出程序”按钮走同一条路。
+    # 必须先挂上 quit_callback，再启动热键，否则退出键会在回调就绪前被按下。
     hotkey_manager.bind("ctrl+alt+q", plugin._quit_application, owner="main")
     hotkey_manager.start()
     logging.getLogger("AleAI").info(
@@ -441,9 +448,6 @@ def main() -> int:
     missing = [c for c in default_chords.values() if c not in hotkey_manager.registered.values()]
     if missing:
         logging.getLogger("AleAI").warning("这些热键没注册上（可能被别的程序占用）：%s", missing)
-
-    tray = TrayIcon(app, plugin, hotkey_manager)
-    plugin.quit_callback = lambda: wx.CallAfter(tray.on_exit, None)
     if getattr(plugin, "_initialized", False):
         plugin.ensure_window(show=False)
         notify.set_sink(lambda text: plugin.set_status(text))
@@ -459,6 +463,7 @@ def main() -> int:
 
     def cleanup() -> None:
         watcher.stop()
+        rawkeys.stop()
         hotkey_manager.stop()
         speaker.stop()
 

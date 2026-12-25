@@ -61,6 +61,11 @@ def test_latin_reglue() -> None:
     assert TIDY("OD: 15 m m H g OS: 13 m m H g") == "OD: 15 mmHg OS: 13 mmHg"
     # 小写接大写是两个词，不能粘
     assert TIDY("Hg OS") == "Hg OS"
+    # 普通英文和数字中间的空格不是字距，不能粘成一个词
+    assert TIDY("I a") == "I a"
+    assert TIDY("1 2") == "1 2"
+    assert TIDY("page 1 2") == "page 1 2"
+    assert TIDY("剂量 5 0 0 mg") == "剂量 5 0 0 mg"
     print("西文单词接续 OK")
 
 
